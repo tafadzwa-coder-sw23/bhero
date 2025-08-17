@@ -11,6 +11,8 @@ export class DerivAPIClient {
     this.isAuthorized = false;
     this.connectPromiseResolve = null;
     this.connectPromiseReject = null;
+    this.oauthTokens = new Map();
+    this.useOAuth = false;
   }
 
   connect() {
@@ -54,8 +56,14 @@ export class DerivAPIClient {
           this.handleMessage(event);
         };
 
-        this.ws.onclose = () => {
-          console.log('Disconnected from Deriv API');
+        this.ws.onclose = (event) => {
+          if (event.wasClean) {
+            console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
+          } else {
+            // e.g. server process killed or network down
+            // event.code is usually 1006 in this case
+            console.log('[close] Connection died');
+          }
           this.isAuthorized = false;
         };
         this.ws.onerror = (err) => {

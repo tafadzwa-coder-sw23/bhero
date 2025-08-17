@@ -1,7 +1,8 @@
-import TradingSignalBot from '@/components/TradingSignalBot';
+import React from 'react';
+import RedesignedControlPanel from '@/components/RedesignedControlPanel';
 
 const Index = () => {
-  return <TradingSignalBot />;
+  return <RedesignedControlPanel />;
 };
 
 export default Index;

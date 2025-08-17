@@ -6,7 +6,8 @@ derivApiClient.connect().then(() => {
     console.log('Active Symbols:', symbols);
   });
 
-  derivApiClient.subscribeToTicks('R_100', data => {
+  // Example: Subscribe to ticks for a symbol (replace with actual symbol)
+  derivApiClient.subscribeToTicks('R_50', data => {
     console.log('Tick:', data);
   });
 }).catch(error => {

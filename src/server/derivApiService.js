@@ -1,128 +1,310 @@
-// Deriv API Service with provided credentials
-export class DerivAPIService {
-  constructor() {
+// Deriv API Client for Node/Frontend
+class DerivAPIClient {
+  constructor(token = '9LA9mR3KifMmi2o', appId = 80727) {
     this.ws = null;
-    this.isConnected = false;
-    this.priceCallbacks = new Map();
-    this.priceHistory = new Map();
-    this.availableSymbols = [];
-    this.appId = '80727'; // Provided Deriv API app ID
+    this.appId = appId;
+    this.baseURL = `wss://ws.derivws.com/websockets/v3?app_id=${appId}`;
+    this.token = token;
+    this.requestId = 0;
+    this.callbacks = new Map();
+    this.subscriptions = new Map();
+    this.isAuthorized = false;
+    this.connectPromiseResolve = null;
+    this.connectPromiseReject = null;
+    this.oauthTokens = new Map();
+    this.useOAuth = false;
   }
 
   connect() {
     return new Promise((resolve, reject) => {
       try {
-        this.ws = new WebSocket(`wss://ws.binaryws.com/websockets/v3?app_id=${this.appId}`);
-        
+        this.ws = new WebSocket(this.baseURL);
         this.ws.onopen = () => {
-          this.isConnected = true;
-          console.log('Connected to Deriv API with app ID:', this.appId);
-          this.fetchAvailableSymbols();
-          resolve();
+          console.log('Connected to Deriv API');
+          this.ws.send(JSON.stringify({ authorize: this.token }));
         };
-
         this.ws.onmessage = (event) => {
           try {
-            const message = JSON.parse(event.data);
-            this.handleMessage(message);
+            const receivedMessage = JSON.parse(event.data);
+            console.log(`[message] Data received from server:`, receivedMessage);
+            
+            // Handle the message based on msg_type
+            if (receivedMessage.msg_type) {
+              this.handleMessage(receivedMessage);
+            }
+            
+            // Handle authorization response
+            if (receivedMessage.authorize) {
+              this.isAuthorized = true;
+              if (this.connectPromiseResolve) {
+                this.connectPromiseResolve();
+                this.connectPromiseResolve = null;
+                this.connectPromiseReject = null;
+              }
+            }
+            
+            // Handle errors
+            if (receivedMessage.error) {
+              console.error('API Error:', receivedMessage.error);
+              if (this.connectPromiseReject) {
+                this.connectPromiseReject(new Error(receivedMessage.error.message || 'Authorization failed'));
+                this.connectPromiseResolve = null;
+                this.connectPromiseReject = null;
+              }
+            }
           } catch (error) {
-            console.error('Error parsing message:', error);
+            console.error('Error parsing WebSocket message:', error);
           }
         };
-
-        this.ws.onclose = () => {
-          this.isConnected = false;
-          console.log('Disconnected from Deriv API');
+        this.ws.onclose = (event) => {
+          if (event.wasClean) {
+            console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
+          } else {
+            // e.g. server process killed or network down
+            // event.code is usually 1006 in this case
+            console.log('[close] Connection died');
+          }
+          this.isAuthorized = false;
         };
-
-        this.ws.onerror = (error) => {
-          console.error('WebSocket error:', error);
-          reject(error);
+        this.ws.onerror = (err) => {
+          console.error('WebSocket error:', err);
+          if (this.connectPromiseReject) {
+            this.connectPromiseReject(err);
+            this.connectPromiseResolve = null;
+            this.connectPromiseReject = null;
+          }
         };
+        this.connectPromiseResolve = resolve;
+        this.connectPromiseReject = reject;
       } catch (error) {
         reject(error);
       }
     });
   }
 
-  fetchAvailableSymbols() {
-    if (this.ws && this.isConnected) {
-      // Get active symbols
-      this.ws.send(JSON.stringify({
-        active_symbols: 'brief',
-        product_type: 'basic'
-      }));
+  handleMessage(data) {
+    const reqId = data.req_id;
+    // Handle subscription messages
+    if (data.subscription) {
+      const cb = this.subscriptions.get(reqId);
+      if (cb) cb(data);
+      return;
+    }
+    // Handle response to one-time requests
+    if (reqId !== undefined) {
+      const cb = this.callbacks.get(reqId);
+      if (cb) {
+        cb(data);
+        this.callbacks.delete(reqId);
+      }
     }
   }
 
-  handleMessage(message) {
-    if (message.tick) {
-      const { symbol, quote } = message.tick;
-      if (this.priceCallbacks.has(symbol)) {
-        this.priceCallbacks.get(symbol)(quote);
-        
-        // Store price history
-        if (!this.priceHistory.has(symbol)) {
-          this.priceHistory.set(symbol, []);
+  sendRequest(name, params = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isAuthorized) {
+      return Promise.reject('WebSocket is not connected or not authorized');
+    }
+    this.requestId++;
+    const reqId = this.requestId;
+    const payload = { req_id: reqId, [name]: 1, ...params };
+    return new Promise((resolve, reject) => {
+      this.callbacks.set(reqId, (response) => {
+        if (response.error) {
+          reject(response.error.message || 'Error from API');
+        } else {
+          resolve(response);
         }
-        const history = this.priceHistory.get(symbol);
-        history.push(quote);
-        
-        // Keep only last 500 prices
-        if (history.length > 500) {
-          history.shift();
+      });
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  subscribe(name, params = {}, onUpdate) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isAuthorized) {
+      return Promise.reject('WebSocket is not connected or not authorized');
+    }
+    this.requestId++;
+    const reqId = this.requestId;
+    const payload = { req_id: reqId, subscribe: 1, [name]: 1, ...params };
+    this.subscriptions.set(reqId, onUpdate);
+    this.ws.send(JSON.stringify(payload));
+    return Promise.resolve(reqId);
+  }
+
+  unsubscribe(reqId) {
+    this.subscriptions.delete(reqId);
+    // Optionally send forget request to Deriv
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ forget: reqId }));
+    }
+  }
+
+  disconnect() {
+    if (this.ws) {
+      this.ws.close();
+      this.isAuthorized = false;
+    }
+    this.callbacks.clear();
+    this.subscriptions.clear();
+  }
+
+  // OAuth Methods
+  enableOAuth() {
+    this.useOAuth = true;
+  }
+
+  setOAuthTokens(tokens) {
+    this.oauthTokens.clear();
+    if (Array.isArray(tokens)) {
+      tokens.forEach(token => {
+        this.oauthTokens.set(token.account, token.token);
+      });
+    } else if (typeof tokens === 'object') {
+      Object.entries(tokens).forEach(([account, token]) => {
+        this.oauthTokens.set(account, token);
+      });
+    }
+  }
+
+  getOAuthLoginUrl() {
+    return `https://oauth.deriv.com/oauth2/authorize?app_id=${this.appId}`;
+  }
+
+  parseOAuthCallback(url) {
+    const urlParams = new URLSearchParams(url.split('?')[1]);
+    const tokens = {};
+    
+    // Extract account tokens from URL parameters
+    for (const [key, value] of urlParams.entries()) {
+      if (key.startsWith('acct') && key.endsWith('token')) {
+        const accountNum = key.replace('acct', '').replace('token', '');
+        const accountKey = urlParams.get(`acct${accountNum}`);
+        if (accountKey) {
+          tokens[accountKey] = value;
         }
       }
-    } else if (message.active_symbols) {
-      // Handle available symbols response
-      this.availableSymbols = message.active_symbols.map(symbol => ({
-        symbol: symbol.symbol,
-        display_name: symbol.display_name,
-        market: symbol.market,
-        market_display_name: symbol.market_display_name
-      }));
-      console.log('Available symbols loaded:', this.availableSymbols.length);
     }
-  }
-
-  subscribeToPrice(symbol, callback) {
-    this.priceCallbacks.set(symbol, callback);
     
-    if (this.ws && this.isConnected) {
-      this.ws.send(JSON.stringify({
-        ticks: symbol,
-        subscribe: 1
-      }));
-    }
+    return tokens;
   }
 
-  unsubscribeFromPrice(symbol) {
-    this.priceCallbacks.delete(symbol);
+  async connectWithOAuth(account = null) {
+    if (!this.useOAuth || this.oauthTokens.size === 0) {
+      throw new Error('OAuth not enabled or no tokens available');
+    }
     
-    if (this.ws && this.isConnected) {
-      this.ws.send(JSON.stringify({
-        forget_all: 'ticks'
-      }));
+    const token = account ? this.oauthTokens.get(account) : this.oauthTokens.values().next().value;
+    if (!token) {
+      throw new Error(`No OAuth token found for account: ${account}`);
     }
+    
+    this.token = token;
+    return this.connect();
   }
 
-  getAvailableSymbols() {
-    return this.availableSymbols;
+  // Convenience methods
+  async getActiveSymbols() {
+    return this.sendRequest('active_symbols', { active_symbols: 'brief', product_type: 'basic' });
   }
 
-  getCurrentPrice(symbol) {
-    const history = this.priceHistory.get(symbol);
-    return history ? history[history.length - 1] || null : null;
+  async getTicksHistory(symbol, count = 100) {
+    return this.sendRequest('ticks_history', {
+      ticks_history: symbol,
+      style: 'ticks',
+      count: count,
+      end: 'latest'
+    });
   }
 
-  getPriceHistoryForSymbol(symbol) {
-    return this.priceHistory.get(symbol) || [];
+  async subscribeToTicks(symbol, onUpdate) {
+    return this.subscribe('ticks', { ticks: symbol }, onUpdate);
   }
 
-  isConnectionActive() {
-    return this.isConnected;
+  async subscribeToTicksHistory(symbol, count = 100, onUpdate) {
+    return this.subscribe('ticks_history', {
+      ticks_history: symbol,
+      style: 'ticks',
+      count: count,
+      end: 'latest'
+    }, onUpdate);
+  }
+
+  // OAuth helper for frontend
+  static createOAuthLoginButton(appId) {
+    return {
+      url: `https://oauth.deriv.com/oauth2/authorize?app_id=${appId}`,
+      text: 'Login with Deriv Account'
+    };
   }
 }
 
 // Export singleton instance
-export const derivApiService = new DerivAPIService();
+export const derivApiClient = new DerivAPIClient();
+
+let socket = new WebSocket('wss://ws.derivws.com/websockets/v3?app_id=80727');
+
+socket.onopen = function (e) {
+  console.log('[open] Connection established');
+  // Request active symbols
+  const msg = JSON.stringify({ active_symbols: 'brief', product_type: 'basic' });
+  socket.send(msg);
+};
+
+socket.onmessage = function (event) {
+  try {
+    const receivedMessage = JSON.parse(event.data);
+    console.log(`[message] Data received from server:`, receivedMessage);
+    
+    // Handle based on msg_type as per Deriv API standards
+    if (receivedMessage.msg_type) {
+      switch (receivedMessage.msg_type) {
+        case "active_symbols":
+          console.log("Active symbols received:", receivedMessage.active_symbols);
+          break;
+        case "ticks":
+          console.log("Tick data received:", receivedMessage.tick);
+          break;
+        case "ticks_history":
+          console.log("Ticks history received:", receivedMessage.history);
+          break;
+        default:
+          console.log(`Received ${receivedMessage.msg_type} response:`, receivedMessage);
+      }
+    }
+    
+    // Handle echo_req for debugging
+    if (receivedMessage.echo_req) {
+      console.log("Echo request:", receivedMessage.echo_req);
+    }
+    
+  } catch (error) {
+    console.error('Error parsing WebSocket message:', error);
+  }
+};
+
+socket.onclose = function (event) {
+  if (event.wasClean) {
+    console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
+  } else {
+    // e.g. server process killed or network down
+    // event.code is usually 1006 in this case
+    console.log('[close] Connection died');
+  }
+  this.isAuthorized = false;
+};
+
+socket.onerror = function (err) {
+  console.error('WebSocket error:', err);
+};
+
+// Test connection and request active symbols
+derivApiClient.connect().then(() => {
+  console.log('[open] Connection established');
+  derivApiClient.getActiveSymbols().then(res => {
+    console.log('Active symbols:', res.active_symbols);
+  }).catch(err => {
+    console.error('Error fetching symbols:', err);
+  });
+}).catch(err => {
+  console.error('Connection failed:', err);
+});
