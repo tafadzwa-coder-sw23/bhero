@@ -71,7 +71,7 @@ router.get('/conditions', async (req: Request, res: Response) => {
       });
     }
 
-    const priceHistory = await derivApiService.getPriceHistory(symbol, '1h', 100);
+    const priceHistory = await derivApiService.getPriceHistory({ symbol, timeframe: '1h', limit: 100 });
     
     if (!priceHistory || priceHistory.length === 0) {
       return res.status(404).json({

@@ -1,0 +1,52 @@
+I have added all of the new information you provided to the project explanation. The overall project summary now includes the dynamic market condition analysis, the advanced alert system with confidence scores, and a detailed breakdown of the manual execution flow.
+
+Here is the complete and final explanation of your project, including everything we have discussed up to this point.
+
+The Gemini Trading Assistant: Complete Project Explanation
+1. The Vision: A Manual Trader's Analytical Partner
+The project is a sophisticated trading application designed to be a powerful, non-intrusive aid for manual traders. Its core purpose is to perform advanced market analysis and provide high-quality trading signals, while leaving all trade execution and management decisions entirely to the user.
+
+2. The Architecture: A Secure and Efficient Data Flow
+The project's architecture is a secure, two-part system that ensures data is handled efficiently and sensitive information is protected.
+
+The Front End: The User Interface. This is the visible part of the application. It's responsible for allowing the user to select symbols, displaying real-time data and charts, and presenting signals in a clear, actionable format. It will also house the planned performance dashboard, risk management visualizations, and strategy customization interface.
+
+The Backend: The Analytical Engine. This is the powerful, invisible part of the application that runs 24/7 on a dedicated server. It is the sole point of contact for the Deriv API, a crucial security measure to prevent API key exposure.
+
+The Data Flow Explained:
+
+The user loads the front end, which immediately requests a list of available symbols from the backend.
+
+The backend securely retrieves this list from the Deriv API using a GET request.
+
+The backend sends the symbol list to the front end for display.
+
+When the user selects a symbol, the front end requests specific market data from the backend.
+
+The backend retrieves this data from the Deriv API, analyzes it, and then sends signals back to the front end for display.
+
+3. Core Logic & Strategy
+The application's "brain" and ML modules generate signals based on a specific, no-indicator strategy.
+
+Dynamic Market Analysis: The system's ML brain identifies market conditions (trending, ranging, or sideways). It uses this information to recommend the most suitable strategy and timeframes for the current market state.
+
+Three-Tier Strategy System: Signals are generated for different trading styles, each with a distinct timeframe logic:
+
+Scalping: Higher timeframe: 15 minutes, Entry timeframe: 1 minute.
+
+Day Trading: Higher timeframe: 1 hour, Entry timeframe: 5 minutes.
+
+Swing Trading: Higher timeframe: 4 hours, Entry timeframe: 1 hour.
+
+Analysis without Indicators: The analysis relies exclusively on real-time and historical price data to identify patterns and generate signals.
+
+4. The Manual Trading Flow
+The user-centric design puts the trader in full control of their actions.
+
+Signal Generation: When a signal is generated, the system notifies the user. The alerts are more detailed and informative than simple buy/sell signals. They include a confidence score from the ML model and a brief, easy-to-understand justification (e.g., "Strong bullish momentum on 1-hour chart...").
+
+Manual Entry: The user is responsible for confirming the entry and manually placing the trade on their trading platform. The application provides the necessary details for the trade, including direction, symbol, and entry price.
+
+Manual Trade Management: Instead of automatically placing orders, the application provides recommended Take Profit (TP) and Stop Loss (SL) levels. It is the user's responsibility to set these TP and SL orders within their trading platform.
+
+Scaling In: The system continues to monitor for potential pullbacks. When identified, the application generates a new signal to the user to add to their existing position, which must also be executed manually.
