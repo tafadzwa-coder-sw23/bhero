@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { derivApiClient } from '@/services/derivApiClient-fixed';
+import { 
+  useSymbols, 
+  useDerivSymbols, 
+  useActiveSignals, 
+  useActiveTrades, 
+  useLatestPrice,
+  useGenerateSignal,
+  useCreateTrade,
+  useCloseTrade 
+} from '@/hooks/useAPI';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -92,60 +101,71 @@ const RedesignedControlPanel: React.FC = () => {
   const priceUpdateInterval = useRef<NodeJS.Timeout | null>(null);
   const signalInterval = useRef<NodeJS.Timeout | null>(null);
 
-  // Fetch symbols from Deriv API
-  useEffect(() => {
-    const loadSymbols = async () => {
-      setIsLoadingSymbols(true);
-      try {
-        // Ensure client is ready
-        if (!derivApiClient.isReady()) {
-          await derivApiClient.connect();
-        }
-        
-        // Wait for authorization
-        let attempts = 0;
-        while (!derivApiClient.isReady() && attempts < 10) {
-          await new Promise(resolve => setTimeout(resolve, 500));
-          attempts++;
-        }
-        
-        if (!derivApiClient.isReady()) {
-          throw new Error('Failed to authorize with Deriv API');
-        }
-        
-        const response = await derivApiClient.getActiveSymbols();
-        console.log('Symbols response:', response);
-        
-        if (response && response.active_symbols) {
-          const symbols = response.active_symbols.map((s: any) => ({
-            symbol: s.symbol,
-            display: s.display_name,
-            market: s.market_display_name || s.market
-          }));
-          setAvailableSymbols(symbols);
-          if (symbols.length > 0) {
-            setSymbol(symbols[0].symbol);
-          }
-        }
-      } catch (error) {
-        console.error('Error loading symbols:', error);
-        // Fallback to basic symbols if API fails
-        const fallbackSymbols = [
-          { symbol: 'R_100', display: 'Volatility 100 Index', market: 'Synthetic Indices' },
-          { symbol: 'R_50', display: 'Volatility 50 Index', market: 'Synthetic Indices' },
-          { symbol: 'R_25', display: 'Volatility 25 Index', market: 'Synthetic Indices' },
-          { symbol: 'R_10', display: 'Volatility 10 Index', market: 'Synthetic Indices' },
-          { symbol: 'R_75', display: 'Volatility 75 Index', market: 'Synthetic Indices' }
-        ];
-        setAvailableSymbols(fallbackSymbols);
-        setSymbol(fallbackSymbols[0].symbol);
-      } finally {
-        setIsLoadingSymbols(false);
-      }
-    };
+  // API hooks
+  const { data: storedSymbols } = useSymbols();
+  const { data: derivSymbolsResponse, isLoading: isLoadingDerivSymbols } = useDerivSymbols();
+  const { data: activeSignals, refetch: refetchSignals } = useActiveSignals();
+  const { data: activeTrades } = useActiveTrades();
+  const { data: latestPrice } = useLatestPrice(symbol);
+  
+  const generateSignalMutation = useGenerateSignal();
+  const createTradeMutation = useCreateTrade();
+  const closeTradeMutation = useCloseTrade();
 
-    loadSymbols();
-  }, []);
+  // Load symbols on component mount
+  useEffect(() => {
+    setIsLoadingSymbols(isLoadingDerivSymbols);
+    
+    // Use stored symbols first, then try Deriv API
+    if (storedSymbols && storedSymbols.length > 0) {
+      const symbolList = storedSymbols.map((s: any) => ({
+        symbol: s.symbol,
+        display: s.displayName,
+        market: s.market
+      }));
+      setAvailableSymbols(symbolList);
+      if (!symbol && symbolList.length > 0) {
+        setSymbol(symbolList[0].symbol);
+      }
+    } else if (derivSymbolsResponse?.active_symbols) {
+      const symbols = derivSymbolsResponse.active_symbols.map((s: any) => ({
+        symbol: s.symbol,
+        display: s.display_name,
+        market: s.market_display_name || s.market
+      }));
+      setAvailableSymbols(symbols);
+      if (!symbol && symbols.length > 0) {
+        setSymbol(symbols[0].symbol);
+      }
+    }
+  }, [storedSymbols, derivSymbolsResponse, isLoadingDerivSymbols, symbol]);
+
+  // Update signals from API
+  useEffect(() => {
+    if (activeSignals) {
+      const formattedSignals = activeSignals.map((s: any) => ({
+        id: s.id.toString(),
+        type: s.type,
+        strategy: s.strategy,
+        confidence: parseFloat(s.confidence),
+        entryPrice: parseFloat(s.entryPrice),
+        takeProfit: parseFloat(s.takeProfit),
+        stopLoss: parseFloat(s.stopLoss),
+        timestamp: new Date(s.createdAt).getTime(),
+        reasoning: s.reasoning,
+        symbol: s.symbol
+      }));
+      setSignals(formattedSignals);
+    }
+  }, [activeSignals]);
+
+  // Update current price from API
+  useEffect(() => {
+    if (latestPrice) {
+      setCurrentPrice(parseFloat(latestPrice.price));
+      setLastUpdate(new Date(latestPrice.timestamp));
+    }
+  }, [latestPrice]);
 
   // Handle click outside for dropdown
   useEffect(() => {
@@ -159,20 +179,18 @@ const RedesignedControlPanel: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Connect to Deriv API
-  const connectToDerivAPI = useCallback(async () => {
+  // Connection management - now handled by backend
+  const connectToAPI = useCallback(async () => {
     try {
-      setIsLoadingSymbols(true);
-      await derivApiClient.connect();
       setIsConnected(true);
       setConnectionStatus('Connected');
       
-      // Start price updates
+      // Start price monitoring
       if (symbol) {
         startPriceUpdates();
       }
     } catch (error) {
-      console.error('Error connecting to Deriv API:', error);
+      console.error('Error connecting to API:', error);
       setConnectionStatus('Connection Failed');
     } finally {
       setIsLoadingSymbols(false);
@@ -424,10 +442,10 @@ const RedesignedControlPanel: React.FC = () => {
   const toggleTrading = () => {
     setIsRunning(!isRunning);
     if (!isRunning) {
-      // Start generating signals
+      // Start generating signals using backend API
       signalInterval.current = setInterval(() => {
         if (Math.random() > 0.7) {
-          generateSignal();
+          generateTradingSignal();
         }
       }, 5000);
     } else {
@@ -438,22 +456,30 @@ const RedesignedControlPanel: React.FC = () => {
     }
   };
 
-  // Confirm trade
-  const confirmTrade = (signal: Signal) => {
-    const trade: Trade = {
-      id: signal.id,
-      type: signal.type,
-      entryPrice: signal.entryPrice,
-      takeProfit: signal.takeProfit,
-      stopLoss: signal.stopLoss,
-      strategy: signal.strategy,
-      timestamp: signal.timestamp,
-      status: 'ACTIVE',
-      symbol: signal.symbol
-    };
-    
-    setConfirmedTrade(trade);
-    setSignals(prev => prev.filter(s => s.id !== signal.id));
+  // Confirm trade using backend API
+  const confirmTrade = async (signal: Signal) => {
+    try {
+      const tradeData = {
+        signalId: parseInt(signal.id),
+        symbol: signal.symbol,
+        type: signal.type,
+        entryPrice: signal.entryPrice.toString(),
+        takeProfit: signal.takeProfit.toString(),
+        stopLoss: signal.stopLoss.toString(),
+        strategy: signal.strategy,
+        status: 'ACTIVE'
+      };
+      
+      const trade = await createTradeMutation.mutateAsync(tradeData);
+      
+      if (trade) {
+        console.log(`Trade confirmed for ${signal.symbol}`);
+        // Remove signal from local state
+        setSignals(prev => prev.filter(s => s.id !== signal.id));
+      }
+    } catch (error) {
+      console.error('Error confirming trade:', error);
+    }
   };
 
   // Close trade
@@ -507,21 +533,23 @@ const RedesignedControlPanel: React.FC = () => {
                 
                 {!isConnected ? (
                   <Button 
-                    onClick={connectToDerivAPI} 
+                    onClick={connectToAPI} 
                     className="w-full bg-blue-600 hover:bg-blue-700"
                     disabled={isLoadingSymbols}
+                    data-testid="button-connect-api"
                   >
                     {isLoadingSymbols ? (
                       <RefreshCw className="h-4 w-4 animate-spin" />
                     ) : (
-                      'Connect to Deriv API'
+                      'Connect to API'
                     )}
                   </Button>
                 ) : (
                   <Button 
-                    onClick={disconnect} 
+                    onClick={() => setIsConnected(false)} 
                     variant="outline" 
                     className="w-full border-slate-600 text-slate-300"
+                    data-testid="button-disconnect"
                   >
                     Disconnect
                   </Button>
