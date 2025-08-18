@@ -4,7 +4,34 @@
 
 The Gemini Trading Assistant is a sophisticated manual trading application designed to serve as an analytical partner for traders. The project is built as a full-stack application with a React TypeScript frontend and an Express backend, featuring real-time market analysis, machine learning-powered signal generation, and direct integration with the Deriv API for live trading data.
 
-The application operates as a non-intrusive aid that provides high-quality trading signals across multiple timeframes (scalping, day trading, and swing trading) while maintaining full manual control for the trader. The system analyzes market conditions dynamically and generates confidence-scored signals without relying on traditional technical indicators, instead using pure price action analysis powered by machine learning algorithms.
+## The Vision: A Manual Trader's Analytical Partner
+
+The application operates as a non-intrusive aid that provides high-quality trading signals across multiple timeframes while maintaining full manual control for the trader. Its core purpose is to perform advanced market analysis and provide high-quality trading signals, while leaving all trade execution and management decisions entirely to the user.
+
+## Core Strategy & Analysis System
+
+The application's "brain" uses ML modules to generate signals based on a specific, no-indicator strategy:
+
+**Dynamic Market Analysis**: The system's ML brain identifies market conditions (trending, ranging, or sideways) and recommends the most suitable strategy and timeframes for current market state.
+
+**Three-Tier Strategy System**: Signals are generated for different trading styles with distinct timeframe logic:
+- **Scalping**: Higher timeframe: 15 minutes, Entry timeframe: 1 minute
+- **Day Trading**: Higher timeframe: 1 hour, Entry timeframe: 5 minutes  
+- **Swing Trading**: Higher timeframe: 4 hours, Entry timeframe: 1 hour
+
+**Analysis without Indicators**: The analysis relies exclusively on real-time and historical price data to identify patterns and generate signals.
+
+## Manual Trading Flow
+
+The user-centric design puts the trader in full control:
+
+**Signal Generation**: When a signal is generated, the system notifies the user with detailed alerts including confidence scores from the ML model and easy-to-understand justification (e.g., "Strong bullish momentum on 1-hour chart...").
+
+**Manual Entry**: The user confirms entry and manually places trades on their trading platform. The application provides necessary details including direction, symbol, and entry price.
+
+**Manual Trade Management**: The application provides recommended Take Profit (TP) and Stop Loss (SL) levels. Users are responsible for setting these orders within their trading platform.
+
+**Scaling In**: The system monitors for potential pullbacks and generates new signals for adding to existing positions, which must also be executed manually.
 
 ## User Preferences
 
@@ -18,6 +45,8 @@ Preferred communication style: Simple, everyday language.
 - Resolved dependency issues: Installed missing packages (sonner, nanoid)
 - Created TypeScript version of Deriv API client for better type safety
 - Configured proper port binding (5000) for Replit environment
+- Enhanced WebSocket connection stability with heartbeat mechanism and exponential backoff
+- Updated project documentation to reflect complete trading system architecture
 - Application now runs successfully with Deriv API integration for real-time trading data
 
 ## System Architecture
@@ -30,12 +59,20 @@ Preferred communication style: Simple, everyday language.
 - **Routing**: Wouter for lightweight client-side routing
 - **Real-time Communication**: Direct WebSocket connection to Deriv API from the frontend
 
-### Backend Architecture  
-- **Runtime**: Node.js with Express framework
+### Backend Architecture: The Analytical Engine
+- **Runtime**: Node.js with Express framework  
 - **Language**: TypeScript with ES modules
 - **Database**: PostgreSQL with Drizzle ORM for type-safe database operations
 - **Session Management**: Express sessions with PostgreSQL session store
+- **Security**: Backend serves as the sole point of contact for the Deriv API, preventing API key exposure
 - **Development**: Hot reload with Vite integration for seamless development experience
+
+### Data Flow Architecture
+1. User loads frontend, which requests available symbols from backend
+2. Backend securely retrieves symbol list from Deriv API using GET request  
+3. Backend sends symbol list to frontend for display
+4. When user selects symbol, frontend requests specific market data from backend
+5. Backend retrieves data from Deriv API, analyzes it, and sends signals back to frontend
 
 ### Data Storage Solutions
 - **Primary Database**: PostgreSQL configured through Drizzle ORM

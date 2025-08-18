@@ -15,7 +15,9 @@ export class DerivAPIClient {
   private useOAuth: boolean = false;
   private reconnectAttempts: number = 0;
   private maxReconnectAttempts: number = 5;
-  private reconnectDelay: number = 1000;
+  private reconnectDelay: number = 2000;
+  private heartbeatInterval: NodeJS.Timeout | null = null;
+  private connectionTimeout: NodeJS.Timeout | null = null;
 
   constructor(token: string = '9LA9mR3KifMmi2o', appId: number = 80727) {
     this.appId = appId;
@@ -47,6 +49,9 @@ export class DerivAPIClient {
           this.reconnectAttempts = 0;
           clearTimeout(timeout);
           
+          // Start heartbeat to keep connection alive
+          this.startHeartbeat();
+          
           // Send authorize request
           this.authorize();
         };
@@ -60,10 +65,11 @@ export class DerivAPIClient {
           console.log('WebSocket closed:', event.code, event.reason);
           this.isConnected = false;
           this.isAuthorized = false;
+          this.stopHeartbeat();
           clearTimeout(timeout);
           
-          // Attempt reconnection if not intentional close
-          if (!event.wasClean && this.reconnectAttempts < this.maxReconnectAttempts) {
+          // Attempt reconnection unless it's an intentional close (code 1000)
+          if (event.code !== 1000 && this.reconnectAttempts < this.maxReconnectAttempts) {
             this.reconnect();
           }
         };
@@ -71,6 +77,7 @@ export class DerivAPIClient {
         this.ws.onerror = (error) => {
           console.error('WebSocket error:', error);
           this.isConnected = false;
+          this.stopHeartbeat();
           clearTimeout(timeout);
           
           if (this.connectPromiseReject) {
@@ -87,15 +94,20 @@ export class DerivAPIClient {
 
   private authorize(): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error('WebSocket not connected');
+      console.error('Cannot authorize: WebSocket not connected');
+      return;
     }
 
-    const request = {
-      authorize: this.token,
-      req_id: this.getNextRequestId()
-    };
+    try {
+      const request = {
+        authorize: this.token,
+        req_id: this.getNextRequestId()
+      };
 
-    this.ws.send(JSON.stringify(request));
+      this.ws.send(JSON.stringify(request));
+    } catch (error) {
+      console.error('Error sending authorization request:', error);
+    }
   }
 
   private handleMessage(data: any): void {
@@ -121,6 +133,15 @@ export class DerivAPIClient {
       }
     }
 
+    // Handle ping/pong for heartbeat
+    if (data.ping) {
+      // Respond to server ping with pong
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ pong: data.ping }));
+      }
+      return;
+    }
+
     // Handle callback responses
     if (data.req_id && this.callbacks.has(data.req_id)) {
       const callback = this.callbacks.get(data.req_id);
@@ -142,15 +163,34 @@ export class DerivAPIClient {
     }
   }
 
+  private startHeartbeat(): void {
+    // Send ping every 30 seconds to keep connection alive
+    this.heartbeatInterval = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ ping: 1 }));
+      }
+    }, 30000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+  }
+
   private reconnect(): void {
     this.reconnectAttempts++;
-    console.log(`Attempting to reconnect... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+    console.log(`Reconnecting... Attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts}`);
+    
+    // Use exponential backoff with jitter to prevent thundering herd
+    const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1) + Math.random() * 1000;
     
     setTimeout(() => {
       this.connect().catch(error => {
         console.error('Reconnection failed:', error);
       });
-    }, this.reconnectDelay * this.reconnectAttempts);
+    }, Math.min(delay, 30000)); // Cap at 30 seconds
   }
 
   private getNextRequestId(): number {
@@ -239,6 +279,7 @@ export class DerivAPIClient {
   }
 
   public disconnect(): void {
+    this.stopHeartbeat();
     if (this.ws) {
       this.ws.close(1000, 'Normal closure');
       this.ws = null;
