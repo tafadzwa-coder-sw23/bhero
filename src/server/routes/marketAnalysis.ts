@@ -1,9 +1,9 @@
 import express, { Request, Response } from 'express';
 import { derivApiService } from '../derivApiService';
-import { StrategyBrain } from '../../lib/brain/StrategyBrain';
+import { MarketConditionAnalyzer } from '../../lib/marketConditionAnalyzer';
 
 const router = express.Router();
-const strategyBrain = new StrategyBrain();
+const analyzer = new MarketConditionAnalyzer();
 
 // POST /api/market/analyze - Analyze market conditions for a symbol
 router.post('/analyze', async (req: Request, res: Response) => {
@@ -30,7 +30,12 @@ router.post('/analyze', async (req: Request, res: Response) => {
     }
 
     const currentPrice = priceHistory[priceHistory.length - 1];
-    const analysis = strategyBrain.analyzeMarket(currentPrice, priceHistory);
+    const analysis = analyzer.analyzeMarketConditions(
+      symbol,
+      currentPrice,
+      priceHistory,
+      timeframe
+    );
 
     res.json({
       success: true,
@@ -39,12 +44,17 @@ router.post('/analyze', async (req: Request, res: Response) => {
         timeframe,
         currentPrice,
         marketCondition: {
-          trend: analysis.marketStructure,
-          trendStrength: analysis.trendStrength,
-          volatility: analysis.volatility,
-          liquidity: analysis.liquidity
+          type: analysis.marketCondition.type,
+          direction: analysis.marketCondition.direction,
+          strength: analysis.marketCondition.strength,
+          volatility: analysis.marketCondition.volatility,
+          confidence: analysis.marketCondition.confidence
         },
-        recommendedStrategies: analysis.strategyScores.slice(0, 3),
+        optimalStrategy: analysis.optimalStrategy,
+        recommendedTimeframes: analysis.recommendedTimeframes,
+        riskLevel: analysis.riskLevel,
+        signals: analysis.signals,
+        recommendations: analyzer.getTradingRecommendations(analysis),
         timestamp: new Date().toISOString()
       }
     });
